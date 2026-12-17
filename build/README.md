@@ -1,87 +1,75 @@
-# docker-libreoffice-impress
+# alert_ingest Docker 部署（推荐）
 
-A Docker image that runs LibreOffice Impress under a virtual display and
-exposes it for programmatic control via UNO, so a slideshow's animations can
-be played back and recorded to video. It's not a headless converter image:
-`soffice` runs in real GUI mode against an Xvfb display (via
-[`jlesage/baseimage-gui`](https://github.com/jlesage/docker-baseimage-gui))
-so a presentation can actually be started, driven click-by-click, and
-captured on screen.
+把接收端封装为 Docker 容器，便于后续把其他进程也纳入同一套 compose 管理。
 
-This repo is a spinoff of the `docker-libreoffice-impress/` image originally
-developed inside
-[riphixel/slides-to-images](https://gitlab.com/riphixel/slides-to-images),
-extracted so it can be built and versioned independently of that project.
+## 为什么推荐 Docker
 
-## What's here
+- 目标机是 CentOS 7（systemd 219），老 systemd 不支持 `ReadWritePaths` 等新指令，且 ExecStart 必须绝对路径——systemd 方案需额外适配。
+- Docker 屏蔽了 python 路径、依赖、用户权限差异；后续新增进程只需往同一个 compose 加 service，统一启停/日志/网络。
 
-- **`Dockerfile`** — builds on `jlesage/baseimage-gui` (Alpine), installing
-  the full LibreOffice suite, fonts, and the tools needed to record and
-  post-process a slideshow (`ffmpeg`, `imagemagick`).
-- **`rootfs/startapp.sh`** — the entrypoint the base image execs once its
-  Xvfb/supervision setup is ready. Starts `soffice` in GUI (non-headless)
-  mode with a UNO listener on port 2002.
-- **`rootfs/opt/control_record.py`** — baked into the image, this is the
-  in-container driver: it connects to the UNO socket, opens a `.pptx`, steps
-  through a JSON recording plan (per-slide click gaps and hold times) while
-  `ffmpeg` captures the X11 display to an `.mp4`. It also takes a live
-  ImageMagick screenshot (`import -window root`) right after each click
-  settles — ground truth for "what does this click look like once it's
-  settled", rather than a guess at a timestamp in the recorded video.
+## 前置
 
-## Building
+需先把 `rca-platform/` 代码放到构建上下文（Dockerfile 从上下文 COPY `rca-platform/`）。本 compose 的 `context` 设为 `../../../../`（即 `RCA/` 根，rca-platform 的父目录），`dockerfile` 指定为 `rca-platform/alert_ingest/deploy/docker/Dockerfile`；在 `deploy/docker/` 目录执行 `docker-compose up -d --build` 即可拿到完整代码。
 
-```sh
-docker build -t slides2images-libreoffice-impress:latest .
+## 部署步骤（在目标机，代码已同步到某目录）
+
+```bash
+cd <代码目录>/rca-platform/alert_ingest/deploy/docker
+
+# 1. 生成 token 并写 env 文件
+cp alert-ingest.env.example alert-ingest.env
+TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+sed -i "s|REPLACE_WITH_REAL_TOKEN|${TOKEN}|g" alert-ingest.env
+chmod 600 alert-ingest.env
+echo "生成的 token（同时填到夜莺渠道 header）：$TOKEN"
+
+# 2. 构建并启动
+docker-compose up -d --build
+
+# 3. 验证
+docker-compose ps
+curl -s http://127.0.0.1:5000/healthz    # {"ok":true,...}
+docker-compose logs -f alert-ingest
 ```
 
-## Running `control_record.py`
+## 夜莺侧对接
 
-The script is invoked inside the running container (e.g. via `docker exec`),
-against a `.pptx` and a plan file already present in the container:
-
-```sh
-python3 /opt/control_record.py \
-    --pptx /path/to/deck.pptx \
-    --plan /path/to/plan.json \
-    --output /path/to/output.mp4 \
-    --frames-dir /path/to/frames
-```
-
-`plan.json` is a list of per-slide entries:
-
+把第 1 步的 TOKEN 填到夜莺导入 JSON 的 header：
 ```json
-[{"index": 0, "click_gaps_ms": [500, 500], "post_click_hold_ms": 1000}]
+"X-Ops-Webhook-Token": "<TOKEN>"
+```
+URL：`http://<目标机IP>:5000/webhook/n9e`。
+
+## 后续扩展多进程
+
+在 `docker-compose.yml` 里新增 service 即可，例如：
+```yaml
+  some-worker:
+    image: aiops/alert-ingest:latest   # 复用同一镜像
+    container_name: some-worker
+    restart: unless-stopped
+    env_file:
+      - ./alert-ingest.env
+    command: ["python3", "-m", "some_module.worker"]   # 换成实际入口
+    volumes:
+      - alert-data:/var/lib/alert-ingest
+    depends_on:
+      - alert-ingest
+```
+共用同一个镜像/env/volume/network，统一 `docker-compose up -d` 管理。
+
+## 运维
+
+```bash
+docker-compose restart alert-ingest
+docker-compose down          # 停止（volume 保留）
+docker-compose logs --tail=100 alert-ingest
+# 改 env 后：
+docker-compose up -d --force-recreate
 ```
 
-`--frames-dir` is created if it doesn't exist, and gets one
-`frame-{slide_index}-{capture_index}.png` per settled click —
-`capture_index` reset to 0 at the start of each slide, one entry per
-`click_gaps_ms` value, plus one frame (`capture_index` 0) for a slide with
-none at all, at the end of its hold — the same frame count and ordering
-`slides2images`'s old video-based `extract_static_frames()` used to
-reconstruct after the fact.
+## 注意
 
-## Notes
-
-- **`libreoffice-impress` + `libreoffice-common` alone is broken on
-  Alpine** — aborts with an uncaught `com::sun::star::uno::RuntimeException`
-  even on a bare `soffice --version`, no Xvfb or document involved. The full
-  `libreoffice` meta-package (pulls in writer/calc/draw/math/base) fixes it;
-  root cause not fully bisected, likely the shared component registry
-  (`main.xcd`) referencing services from modules that aren't installed.
-- **No pyuno bridge gymnastics needed.** `libreoffice-common` installs
-  `uno`/`unohelper` straight into system Python's site-packages — plain
-  `python3 -c "import uno"` works with no `PYTHONPATH`/`LD_LIBRARY_PATH`
-  juggling, as long as the calling script runs *inside* the container (via
-  `docker exec`, not from an external process).
-- **Auto-advance is disabled before the presentation starts** (each draw
-  page's `Change` property is set to `0`), so `control_record.py` is the sole
-  driver of slide progression — nothing races a slide's own timer into an
-  overshoot.
-- **Recording starts only after the full-screen slideshow is ready.** The
-  separate document-editor window is hidden, then `xdotool` confirms that a
-  different active X11 window covers the complete virtual display. UNO must
-  also report a running, active, full-screen first slide before `ffmpeg`
-  starts. The controller is never paused during startup, preserving automatic
-  and chart animations.
+- 落库在 named volume `alert-data`（`/var/lib/alert-ingest`），容器重建不丢；按 1 年保留策略在宿主机侧做备份/轮转。
+- 基础镜像默认 `python:3.11-slim`（受支持、安全更新持续）；接收端代码本身兼容到 3.6，若目标机极老且必须用 3.6.8，可把 Dockerfile 的 FROM 改为 `python:3.6-slim`（已 EOL，仅应急）再 build。
+- 端口 5000 映射到宿主机，确保夜莺服务端能访问 `目标机IP:5000`，并用防火墙限制来源 IP。

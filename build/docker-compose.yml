@@ -1,0 +1,35 @@
+version: "2.4"
+
+services:
+  alert-ingest:
+    build:
+      # 从 deploy/docker/ 往上四级到 RCA/（rca-platform 的父目录），使 Dockerfile 的 COPY rca-platform/ 生效
+      context: ../../../../
+      dockerfile: rca-platform/alert_ingest/deploy/docker/Dockerfile
+    image: aiops/alert-ingest:latest
+    container_name: alert-ingest
+    restart: unless-stopped
+    # 后续扩展的其他进程也可放进同一 compose 文件，共用 network/volume
+    env_file:
+      - ./alert-ingest.env
+    ports:
+      - "5000:5000"
+    volumes:
+      # 落库文件持久化到宿主机，避免容器重建丢事件
+      - alert-data:/var/lib/alert-ingest
+      # 时区（日志/事件时间用 Asia/Shanghai）
+      - /etc/localtime:/etc/localtime:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+volumes:
+  alert-data:
