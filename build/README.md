@@ -9,7 +9,7 @@
 
 ## 前置
 
-需先把 `rca-platform/` 代码放到构建上下文（Dockerfile 从上下文 COPY `rca-platform/`）。本 compose 的 `context` 设为 `../../../../`（即 `RCA/` 根，rca-platform 的父目录），`dockerfile` 指定为 `rca-platform/alert_ingest/deploy/docker/Dockerfile`；在 `deploy/docker/` 目录执行 `docker-compose up -d --build` 即可拿到完整代码。
+镜像只包含 `alert_ingest/` 自身（6 个 py 文件，纯标准库、零外部依赖），不打包 rca-platform 的 core/adapters/tests/cases。本 compose 的 `context` 设为 `../../../`（即 `rca-platform/`），`dockerfile` 指定为 `alert_ingest/deploy/docker/Dockerfile`；Dockerfile 里 `COPY alert_ingest/ /opt/alert_ingest/`。在 `deploy/docker/` 目录执行 `docker-compose up -d --build` 即可构建最小镜像。
 
 ## 部署步骤（在目标机，代码已同步到某目录）
 

@@ -3,9 +3,9 @@ version: "2.4"
 services:
   alert-ingest:
     build:
-      # 从 deploy/docker/ 往上四级到 RCA/（rca-platform 的父目录），使 Dockerfile 的 COPY rca-platform/ 生效
-      context: ../../../../
-      dockerfile: rca-platform/alert_ingest/deploy/docker/Dockerfile
+      # 从 deploy/docker/ 往上三级到 rca-platform/；Dockerfile 只 COPY alert_ingest/，镜像最小
+      context: ../../../
+      dockerfile: alert_ingest/deploy/docker/Dockerfile
     image: aiops/alert-ingest:latest
     container_name: alert-ingest
     restart: unless-stopped

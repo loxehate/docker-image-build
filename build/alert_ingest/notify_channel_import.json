@@ -1,0 +1,41 @@
+[
+  {
+    "name": "AI告警分析-Webhook",
+    "ident": "aiops-alert-ingest",
+    "description": "夜莺告警事件推送到 rca-platform alert_ingest 接收端",
+    "enable": true,
+    "request_type": "http",
+    "param_config": {
+      "user_info": {"contact_key": ""},
+      "custom": {"params": []}
+    },
+    "request_config": {
+      "http_request_config": {
+        "url": "http://<接收端IP>:5000/webhook/n9e",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Ops-Webhook-Token": "<你设的token>"
+        },
+        "timeout": 10000,
+        "concurrency": 5,
+        "retry_times": 3,
+        "retry_interval": 100,
+        "proxy": "",
+        "tls": {
+          "enable": false,
+          "skip_verify": false,
+          "cert_file": "",
+          "key_file": "",
+          "ca_file": ""
+        },
+        "request": {
+          "parameters": {},
+          "form": "",
+          "body": "{{ jsonMarshal $events }}"
+        }
+      }
+    },
+    "weight": 0
+  }
+]

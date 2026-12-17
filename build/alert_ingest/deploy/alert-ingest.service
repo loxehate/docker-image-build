@@ -1,0 +1,37 @@
+[Unit]
+Description=Alert Ingest - Nightingale webhook receiver (rca-platform)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aiops
+Group=aiops
+WorkingDirectory=/opt/rca-platform
+
+# systemd 不做 PATH 查找，ExecStart 必须用绝对路径。
+# 用 which python3 确认路径；若不是 /usr/bin/python3（如 /usr/local/bin/python3），改下面这一行。
+# token / domain 由 server.py 从 EnvironmentFile 注入的环境变量读取，ExecStart 不含明文 token。
+EnvironmentFile=/etc/alert-ingest/alert-ingest.env
+# 避免 Python 在只读目录写 pyc（Python 3.6+ 支持）
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+ExecStart=/usr/bin/python3 -m alert_ingest.server \
+  --host 0.0.0.0 \
+  --port 5000 \
+  --store /var/lib/alert-ingest/events.jsonl
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10s
+
+# 注意：CentOS 7 / systemd 219 只支持较老的指令集，这里仅保留 219 兼容的安全项。
+NoNewPrivileges=true
+PrivateTmp=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=alert-ingest
+
+[Install]
+WantedBy=multi-user.target
