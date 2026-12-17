@@ -1,1 +1,1 @@
-aiops/alert-ingest:latest
+alert-ingest:latest
